@@ -29,13 +29,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -56,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -128,7 +133,7 @@ fun CircleSelectGifScreen(
     LaunchedEffect(screenshots.size) {
         if (screenshots.size > 1) {
             while (true) {
-                delay(550L)
+                delay(if (screenshots.size >= 6) 110L else 550L)
                 activeFrameIdx = (activeFrameIdx + 1) % screenshots.size
             }
         }
@@ -140,6 +145,7 @@ fun CircleSelectGifScreen(
     var croppedFrames by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     val croppedImageBitmaps = remember(croppedFrames) { croppedFrames.map { it.asImageBitmap() } }
     var isSearching by remember { mutableStateOf(false) }
+    var searchStage by remember { mutableStateOf("Reading GIF motion...") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var matchResult by remember { mutableStateOf<GifMatchResult?>(null) }
 
@@ -188,7 +194,6 @@ fun CircleSelectGifScreen(
 
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
-        // Crop the exact same region from every captured frame in the animation burst
         val crops = screenshots.mapNotNull { frame ->
             runCatching {
                 val safeLeft = left.coerceIn(0, (frame.width - 1).coerceAtLeast(0))
@@ -205,6 +210,7 @@ fun CircleSelectGifScreen(
 
         croppedFrames = crops
         isSearching = true
+        searchStage = if (crops.size > 1) "Reading ${crops.size}-frame motion..." else "Analyzing GIF..."
         errorMsg = null
         matchResult = null
 
@@ -213,7 +219,8 @@ fun CircleSelectGifScreen(
                 val res = GifFinderEngine.identifyGifFrames(
                     frames = crops,
                     geminiApiKey = SecretVault.geminiKey(),
-                    giphyApiKey = SecretVault.giphyKey()
+                    giphyApiKey = SecretVault.giphyKey(),
+                    onStage = { stage -> searchStage = stage }
                 )
                 matchResult = res
                 store.addHistory(
@@ -320,8 +327,7 @@ fun CircleSelectGifScreen(
                 strong = true
             ) {
                 val pillLabel = when {
-                    isSearching && screenshots.size > 1 -> "Analyzing ${screenshots.size}-frame animation..."
-                    isSearching -> "Scanning GIF..."
+                    isSearching -> searchStage
                     screenshots.size > 1 -> "Circle the GIF · ${screenshots.size} frames"
                     else -> "Circle the GIF"
                 }
@@ -373,7 +379,9 @@ fun CircleSelectGifScreen(
                 topEnd = GifLensRadius.Sheet
             )
             LiquidGlassPanel(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 620.dp),
                 shape = sheetShape,
                 rainbowRim = matchResult != null,
                 strong = true
@@ -381,6 +389,7 @@ fun CircleSelectGifScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .navigationBarsPadding()
                         .padding(GifLensSpace.Lg),
                     verticalArrangement = Arrangement.spacedBy(GifLensSpace.Md)
@@ -417,11 +426,7 @@ fun CircleSelectGifScreen(
                                     color = GifLensColors.AccentCyan
                                 )
                                 Text(
-                                    if (croppedFrames.size > 1) {
-                                        "Analyzing full ${croppedFrames.size}-frame GIF motion..."
-                                    } else {
-                                        "Finding GIPHY search name..."
-                                    },
+                                    searchStage,
                                     color = GifLensColors.InkPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium
@@ -435,13 +440,14 @@ fun CircleSelectGifScreen(
                             ShimmerBox(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp),
+                                    .height(96.dp),
                                 cornerRadius = GifLensRadius.Control
                             )
                             ShimmerBox(
                                 modifier = Modifier
-                                    .fillMaxWidth(0.82f)
-                                    .height(16.dp)
+                                    .fillMaxWidth()
+                                    .height(50.dp),
+                                cornerRadius = GifLensRadius.Control
                             )
                         }
                     }
@@ -476,19 +482,134 @@ fun CircleSelectGifScreen(
                                 verticalArrangement = Arrangement.spacedBy(GifLensSpace.Xs),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    res.title,
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = GifLensColors.InkPrimary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        res.title,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GifLensColors.InkPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (res.isVisuallyVerified) {
+                                        Icon(
+                                            Icons.Default.Verified,
+                                            contentDescription = "Visually matched on GIPHY",
+                                            tint = GifLensColors.Accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 if (res.explanation.isNotBlank()) {
                                     Text(
                                         res.explanation,
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
                                         color = GifLensColors.InkSecondary
                                     )
+                                }
+                            }
+                        }
+
+                        // Real visually-matched GIPHY thumbnails strip (1-tap to copy its exact tag!)
+                        if (res.visualMatches.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = if (res.isVisuallyVerified) {
+                                        "MATCHED ON GIPHY · TAP TO COPY TAG"
+                                    } else {
+                                        "CLOSEST GIPHY MATCHES · TAP TO COPY"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    color = if (res.isVisuallyVerified) GifLensColors.Accent else GifLensColors.InkSecondary
+                                )
+
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    itemsIndexed(res.visualMatches) { idx, candidate ->
+                                        val isTop = idx == 0
+                                        val cardShape = RoundedCornerShape(14.dp)
+                                        Column(
+                                            modifier = Modifier
+                                                .width(116.dp)
+                                                .clip(cardShape)
+                                                .background(GifLensColors.SurfaceRaised)
+                                                .border(
+                                                    width = if (isTop) 1.5.dp else 1.dp,
+                                                    color = if (isTop) GifLensColors.Accent else GifLensColors.Hairline,
+                                                    shape = cardShape
+                                                )
+                                                .clickable(role = Role.Button) {
+                                                    copyTermAndClose(candidate.searchPhrase)
+                                                }
+                                                .padding(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(86.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(GifLensColors.Canvas)
+                                            ) {
+                                                val thumbBmp = candidate.thumbnail
+                                                if (thumbBmp != null) {
+                                                    val imgBmp = remember(candidate.id) { thumbBmp.asImageBitmap() }
+                                                    Image(
+                                                        bitmap = imgBmp,
+                                                        contentDescription = candidate.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                if (isTop) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(4.dp)
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(GifLensColors.Accent)
+                                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (candidate.isExactMatch) "EXACT" else "#1 MATCH",
+                                                            color = GifLensColors.Canvas,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Text(
+                                                text = candidate.searchPhrase,
+                                                color = GifLensColors.InkPrimary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                lineHeight = 14.sp
+                                            )
+
+                                            if (candidate.username.isNotBlank()) {
+                                                Text(
+                                                    text = "@${candidate.username}",
+                                                    color = GifLensColors.AccentCyan,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -506,20 +627,20 @@ fun CircleSelectGifScreen(
 
                         val moreTerms = res.searchTerms.drop(1)
                         if (moreTerms.isNotEmpty()) {
-                            LazyColumn(
+                            Column(
                                 modifier = Modifier
-                                    .heightIn(max = 180.dp)
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(GifLensRadius.Control))
                                     .background(GifLensColors.SurfaceRaised)
                                     .border(1.dp, GifLensColors.Hairline, RoundedCornerShape(GifLensRadius.Control))
                             ) {
-                                itemsIndexed(moreTerms) { idx, term ->
+                                moreTerms.forEachIndexed { idx, term ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 48.dp)
+                                            .defaultMinSize(minHeight = 46.dp)
                                             .clickable(role = Role.Button) { copyTermAndClose(term) }
-                                            .padding(horizontal = GifLensSpace.Lg, vertical = GifLensSpace.Md),
+                                            .padding(horizontal = GifLensSpace.Lg, vertical = GifLensSpace.Sm),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
@@ -541,15 +662,6 @@ fun CircleSelectGifScreen(
                                     }
                                 }
                             }
-                        }
-
-                        if (res.giphyMatches.isNotEmpty()) {
-                            Text(
-                                "GIPHY: ${res.giphyMatches.joinToString(" · ")}",
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                color = GifLensColors.InkSecondary
-                            )
                         }
                     }
 

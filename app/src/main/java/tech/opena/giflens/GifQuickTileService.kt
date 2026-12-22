@@ -19,8 +19,7 @@ class GifQuickTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val intent = Intent(this, CaptureOverlayActivity::class.java).apply {
-            putExtra(CaptureOverlayActivity.EXTRA_TRIGGER_DELAY_MS, 450L)
+        val intent = Intent(this, MotionCaptureActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

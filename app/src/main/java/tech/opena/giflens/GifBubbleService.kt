@@ -85,8 +85,7 @@ class GifBubbleService : Service() {
         val scanIntent = PendingIntent.getActivity(
             this,
             10,
-            Intent(this, CaptureOverlayActivity::class.java).apply {
-                putExtra(CaptureOverlayActivity.EXTRA_TRIGGER_DELAY_MS, 450L)
+            Intent(this, MotionCaptureActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -156,7 +155,7 @@ class GifBubbleService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
                     if (event.action == MotionEvent.ACTION_UP && !moved) {
-                        GifAccessibilityService.triggerCapture(this, delayMs = 120L)
+                        startActivity(Intent(this, MotionCaptureActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION) })
                     }
                     true
                 }

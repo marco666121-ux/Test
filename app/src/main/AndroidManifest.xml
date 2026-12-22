@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -25,6 +26,15 @@
         </activity>
 
         <activity
+            android:name=".MotionCaptureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.GifLens.Transparent" />
+
+        <activity
             android:name=".CaptureOverlayActivity"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -32,6 +42,11 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.GifLens.Transparent" />
+
+        <service
+            android:name=".MotionCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <service
             android:name=".GifBubbleService"
