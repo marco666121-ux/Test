@@ -40,6 +40,36 @@ jobs:
           open(p, "w").write(m)
           EOF
 
+          python3 - << 'EOF'
+          import glob
+          for jp in glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True):
+              code = open(jp).read()
+              if "onPermissionRequest" not in code:
+                  code = code.replace(
+                      "import com.getcapacitor.BridgeActivity;",
+                      "import android.Manifest;\nimport android.content.pm.PackageManager;\nimport android.os.Bundle;\nimport android.webkit.PermissionRequest;\nimport android.webkit.WebChromeClient;\nimport androidx.core.app.ActivityCompat;\nimport androidx.core.content.ContextCompat;\nimport com.getcapacitor.BridgeActivity;"
+                  )
+                  override = """
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 1001);
+        }
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onPermissionRequest(final PermissionRequest request) {
+                    runOnUiThread(() -> request.grant(request.getResources()));
+                }
+            });
+        }
+    }
+}"""
+                  code = code.rstrip().rsplit("}", 1)[0] + override
+                  open(jp, "w").write(code)
+          EOF
+
       - name: Compile DarkAI-debug.apk
         run: |
           cd android

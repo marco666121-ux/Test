@@ -1405,13 +1405,7 @@ const STARTER_PROMPTS = [
   "Write a 2-line sci-fi story",
 ];
 
-const LIVE_VOICE_PHRASES = [
-  "Hey, introduce yourself",
-  "What's 15% of 2,480?",
-  "How do your particles work?",
-  "Tell me a short sci-fi story",
-  "What time is it?",
-];
+
 
 function inferCognitiveState(prompt: string): ParticleAgentState {
   const lower = prompt.toLowerCase();
@@ -1677,9 +1671,11 @@ function pickPreferredVoice(): SpeechSynthesisVoice | null {
     const voices = window.speechSynthesis?.getVoices?.() ?? [];
     if (!voices.length) return null;
     const en = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
-    const pool = en.length ? en : voices;
+    const localEn = en.filter((v) => v.localService);
+    const pool = localEn.length ? localEn : en.length ? en : voices;
     return (
-      pool.find((v) => /natural|neural|google us|samantha|aria|jenny|zira/i.test(v.name)) ??
+      pool.find((v) => /natural|neural|samantha|google us|aria|jenny|zira|default/i.test(v.name)) ??
+      pool.find((v) => v.default) ??
       pool[0]
     );
   } catch {
@@ -1774,67 +1770,45 @@ function SparkEmblem({ active }: { active: boolean }) {
   );
 }
 
-/** 24-bar real-time reactive voice waveform for Voice & Speaking states. */
-function LiveWaveform({
-  active,
-  mode,
-  level,
-  mouthRef,
+/** Real-time 24-band microphone FFT spectrum visualizer (only renders with a live AnalyserNode). */
+function RealMicWaveform({
+  analyser,
 }: {
-  active: boolean;
-  mode: "voice" | "speaking";
-  level: number | undefined;
-  mouthRef: { readonly current: MouthShape | null };
+  analyser: AnalyserNode | null;
 }) {
-  const [bars, setBars] = useState<number[]>(() => Array(24).fill(0.14));
+  const [bars, setBars] = useState<number[]>(() => Array(24).fill(0));
 
   useEffect(() => {
-    if (!active) return;
+    if (!analyser) return;
     let raf = 0;
-    const t0 = performance.now();
-    const tick = (now: number) => {
-      const t = (now - t0) / 1000;
-      const energy =
-        mode === "speaking"
-          ? Math.max(0.18, mouthRef.current?.open ?? 0.35)
-          : level !== undefined
-            ? Math.max(0.14, level)
-            : 0.22 + 0.38 * Math.abs(Math.sin(t * 2.8) * Math.cos(t * 1.4));
-
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    const step = Math.max(1, Math.floor(bins.length / 24));
+    const tick = () => {
+      analyser.getByteFrequencyData(bins);
       const next: number[] = [];
       for (let i = 0; i < 24; i++) {
-        const dist = Math.abs(i - 11.5) / 11.5;
-        const envelope = Math.cos(dist * Math.PI * 0.48) ** 1.4;
-        const ripple =
-          0.5 +
-          0.5 *
-            Math.sin(t * (mode === "speaking" ? 10.5 : 7.2) + i * 0.58) *
-            Math.cos(t * 3.1 - i * 0.25);
-        next.push(Math.min(1, Math.max(0.1, 0.1 + energy * envelope * (0.45 + 0.75 * ripple))));
+        const val = (bins[Math.min(bins.length - 1, i * step)] ?? 0) / 255;
+        next.push(val);
       }
       setBars(next);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [active, mode, level, mouthRef]);
+  }, [analyser]);
 
-  if (!active) return null;
+  if (!analyser) return null;
 
   return (
     <div
-      aria-hidden="true"
+      aria-label="Live microphone input level"
       className="flex h-7 items-center justify-center gap-[3px]"
     >
-      {bars.map((h, i) => (
+      {bars.map((v, i) => (
         <span
           key={i}
-          style={{ height: `${Math.round(h * 26)}px` }}
-          className={`w-[2.5px] rounded-full transition-[background-color] duration-300 ${
-            mode === "speaking"
-              ? "bg-gradient-to-t from-sky-400/75 via-indigo-300/90 to-white"
-              : "bg-gradient-to-t from-sky-500/60 to-sky-200/95"
-          }`}
+          style={{ height: `${Math.max(3, Math.round(v * 26))}px` }}
+          className="w-[2.5px] rounded-full bg-gradient-to-t from-sky-500/70 to-sky-200"
         />
       ))}
     </div>
@@ -1850,7 +1824,6 @@ export default function App() {
   const [isBusy, setIsBusy] = useState(false);
   const [liveMode, setLiveMode] = useState(false);
   const [liveSeconds, setLiveSeconds] = useState(0);
-  const [micFallback, setMicFallback] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [liveSpeaker, setLiveSpeaker] = useState<"user" | "agent">("agent");
   const [liveCaption, setLiveCaption] = useState<string>("");
@@ -1861,7 +1834,8 @@ export default function App() {
   const [speechRate, setSpeechRate] = useState<number>(1.04);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isListeningMic, setIsListeningMic] = useState(false);
-  const [micLevel, setMicLevel] = useState<number | undefined>(undefined);
+  const [micLevel, setMicLevel] = useState<number>(0);
+  const [micAnalyser, setMicAnalyser] = useState<AnalyserNode | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [showApiModal, setShowApiModal] = useState(false);
   const [apiKey, setApiKey] = useState<string>(() => {
@@ -1884,8 +1858,10 @@ export default function App() {
   const mouthRafRef = useRef<number>(0);
   const sleepTimerRef = useRef<number>(0);
   const liveRestartTimerRef = useRef<number>(0);
-  const simSpeakTimerRef = useRef<number>(0);
-  const simVoiceTimerRef = useRef<number>(0);
+  const ttsStartWatchdogRef = useRef<number>(0);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const speechUnlockedRef = useRef(false);
+  const lastSpokenTextRef = useRef<string>("");
   const userNameRef = useRef<string | null>(null);
   const liveModeRef = useRef(false);
   const isBusyRef = useRef(false);
@@ -1930,16 +1906,35 @@ export default function App() {
     }, 45000);
   }, []);
 
+  const unlockSpeechAudio = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.getVoices?.();
+      window.speechSynthesis.resume?.();
+      if (!speechUnlockedRef.current) {
+        speechUnlockedRef.current = true;
+        const primer = new SpeechSynthesisUtterance(" ");
+        primer.volume = 0;
+        primer.rate = 10;
+        window.speechSynthesis.speak(primer);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const stopSpeaking = useCallback(() => {
-    window.clearTimeout(simSpeakTimerRef.current);
-    window.clearTimeout(simVoiceTimerRef.current);
+    window.clearTimeout(ttsStartWatchdogRef.current);
     cancelAnimationFrame(mouthRafRef.current);
     mouthRafRef.current = 0;
     mouthRef.current = null;
+    activeUtteranceRef.current = null;
     isSpeakingRef.current = false;
     setIsSpeaking(false);
     try {
-      window.speechSynthesis?.cancel();
+      if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {
+        window.speechSynthesis.cancel();
+      }
     } catch {
       // ignore
     }
@@ -1968,16 +1963,35 @@ export default function App() {
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
+    setMicAnalyser(null);
     setIsListeningMic(false);
-    setMicLevel(undefined);
+    setMicLevel(0);
     if (!preserveVoiceState) {
       setState((prev) => (prev === "voice" ? "idle" : prev));
     }
   }, []);
 
   useEffect(() => {
+    const onVoices = () => {
+      try {
+        window.speechSynthesis?.getVoices?.();
+      } catch {
+        // ignore
+      }
+    };
+    try {
+      window.speechSynthesis?.getVoices?.();
+      window.speechSynthesis?.addEventListener?.("voiceschanged", onVoices);
+    } catch {
+      // ignore
+    }
     resetSleepTimer();
     return () => {
+      try {
+        window.speechSynthesis?.removeEventListener?.("voiceschanged", onVoices);
+      } catch {
+        // ignore
+      }
       liveModeRef.current = false;
       window.clearTimeout(sleepTimerRef.current);
       window.clearTimeout(liveRestartTimerRef.current);
@@ -1991,9 +2005,11 @@ export default function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, chatExpanded]);
 
+  /** Speaks ONLY via real browser speechSynthesis. Never fakes mouth movement if audio doesn't start. */
   const speakText = useCallback(
     (text: string, onDone?: () => void) => {
       const clean = text.replace(/[*_`#•]/g, " ").replace(/\s+/g, " ").trim();
+      lastSpokenTextRef.current = clean;
       const shouldSpeak = (ttsEnabled || liveModeRef.current) && clean.length > 0;
 
       if (!shouldSpeak) {
@@ -2003,13 +2019,32 @@ export default function App() {
         return;
       }
 
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        setStatusNotice("Speech output is not supported in this browser view. Build the Android APK or open in Chrome for real voice.");
+        setState("idle");
+        onDone?.();
+        resetSleepTimer();
+        return;
+      }
+
       stopSpeaking();
+      const synth = window.speechSynthesis;
+      const utterance = new SpeechSynthesisUtterance(clean);
+      activeUtteranceRef.current = utterance;
+      const voice = pickPreferredVoice();
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang || "en-US";
+      utterance.volume = 1;
+      utterance.rate = speechRate;
+      utterance.pitch = 1.0;
+
       let charCursor = 0;
       let currentOpen = 0.08;
       let currentWide = 0.95;
       let lastFrame = performance.now();
       let boundaryDriven = false;
       let startedAt = performance.now();
+      let ttsActuallyStarted = false;
       let finished = false;
 
       const runMouthLoop = (now: number) => {
@@ -2033,10 +2068,11 @@ export default function App() {
       const finish = () => {
         if (finished) return;
         finished = true;
-        window.clearTimeout(simSpeakTimerRef.current);
+        window.clearTimeout(ttsStartWatchdogRef.current);
         cancelAnimationFrame(mouthRafRef.current);
         mouthRafRef.current = 0;
         mouthRef.current = null;
+        activeUtteranceRef.current = null;
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         if (liveModeRef.current) {
@@ -2047,7 +2083,10 @@ export default function App() {
         }
       };
 
-      const beginVisualSpeech = () => {
+      // ONLY enter speaking state when real audio playback actually begins!
+      utterance.onstart = () => {
+        ttsActuallyStarted = true;
+        window.clearTimeout(ttsStartWatchdogRef.current);
         startedAt = performance.now();
         lastFrame = startedAt;
         isSpeakingRef.current = true;
@@ -2059,51 +2098,48 @@ export default function App() {
         mouthRafRef.current = requestAnimationFrame(runMouthLoop);
       };
 
-      const estDurationMs = Math.min(14000, Math.max(2200, (clean.length * 64) / speechRate));
-
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        try {
-          const utterance = new SpeechSynthesisUtterance(clean);
-          const voice = pickPreferredVoice();
-          if (voice) utterance.voice = voice;
-          utterance.rate = speechRate;
-          utterance.pitch = 1.0;
-
-          let ttsStarted = false;
-          utterance.onstart = () => {
-            ttsStarted = true;
-            window.clearTimeout(simSpeakTimerRef.current);
-            beginVisualSpeech();
-          };
-          utterance.onboundary = (event) => {
-            if (typeof event.charIndex === "number") {
-              boundaryDriven = true;
-              charCursor = event.charIndex;
-            }
-          };
-          utterance.onend = finish;
-          utterance.onerror = () => {
-            if (!ttsStarted) {
-              beginVisualSpeech();
-              simSpeakTimerRef.current = window.setTimeout(finish, estDurationMs);
-            } else {
-              finish();
-            }
-          };
-
-          beginVisualSpeech();
-          window.speechSynthesis.speak(utterance);
-          simSpeakTimerRef.current = window.setTimeout(() => {
-            if (!ttsStarted) finish();
-          }, estDurationMs + 900);
-          return;
-        } catch {
-          // Fall through to timed visual lip-sync
+      utterance.onboundary = (event) => {
+        if (typeof event.charIndex === "number") {
+          boundaryDriven = true;
+          charCursor = event.charIndex;
         }
-      }
+      };
 
-      beginVisualSpeech();
-      simSpeakTimerRef.current = window.setTimeout(finish, estDurationMs);
+      utterance.onend = finish;
+      utterance.onerror = () => {
+        setStatusNotice("Speech audio was blocked by this browser view. Open in Chrome or build the Android APK for real voice.");
+        finish();
+      };
+
+      const launch = () => {
+        try {
+          synth.speak(utterance);
+          synth.resume?.();
+        } catch {
+          setStatusNotice("Could not start speech audio in this browser view.");
+          finish();
+          return;
+        }
+        // If real TTS never starts within 1.1s, do NOT fake speaking — notify honestly and stay idle.
+        ttsStartWatchdogRef.current = window.setTimeout(() => {
+          if (!ttsActuallyStarted) {
+            try {
+              synth.cancel();
+            } catch {
+              // ignore
+            }
+            setStatusNotice("Device speech audio is blocked in this preview. Build the Android APK or open in Chrome to hear real voice.");
+            finish();
+          }
+        }, 1100);
+      };
+
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+        window.setTimeout(launch, 60);
+      } else {
+        launch();
+      }
     },
     [ttsEnabled, speechRate, resetSleepTimer, stopSpeaking],
   );
@@ -2113,6 +2149,7 @@ export default function App() {
       const text = (rawText ?? input).trim();
       if (!text || isBusyRef.current) return;
 
+      unlockSpeechAudio();
       stopMic(true);
       stopSpeaking();
       window.clearTimeout(sleepTimerRef.current);
@@ -2149,13 +2186,13 @@ export default function App() {
         if (apiKey.trim()) {
           fullReply = await fetchGeminiReply(apiKey.trim(), priorHistory, text);
         } else {
-          await new Promise((r) => window.setTimeout(r, liveModeRef.current ? 420 : 680));
+          await new Promise((r) => window.setTimeout(r, 420));
           fullReply = generateLocalReply(text, priorHistory, userNameRef.current);
         }
       } catch (err) {
         failed = true;
         const msg = err instanceof Error ? err.message : "Could not reach Gemini API.";
-        fullReply = `Connection error: ${msg}. Check your API key or clear it to use Local AI mode.`;
+        fullReply = `Connection error: ${msg}. Check your API key or clear it to use Offline Basic mode.`;
       }
 
       if (failed) {
@@ -2199,6 +2236,8 @@ export default function App() {
       if (liveModeRef.current) {
         setIsBusy(false);
         isBusyRef.current = false;
+        setLiveSpeaker("agent");
+        setLiveCaption(fullReply);
         engineRef.current?.ripple(1.3);
         speakText(fullReply, () => {
           if (liveModeRef.current && !isBusyRef.current) {
@@ -2232,9 +2271,10 @@ export default function App() {
         }
       }, 24);
     },
-    [apiKey, input, resetSleepTimer, speakText, stopMic, stopSpeaking],
+    [apiKey, input, resetSleepTimer, speakText, stopMic, stopSpeaking, unlockSpeechAudio],
   );
 
+  /** Real microphone + SpeechRecognition ONLY. Fails cleanly without faking voice activity. */
   const startListening = useCallback(async () => {
     stopMic(true);
     setStatusNotice(null);
@@ -2244,57 +2284,52 @@ export default function App() {
       (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
 
-    if (!SpeechRecCtor) {
-      setMicFallback(true);
-      setIsListeningMic(false);
-      setMicLevel(undefined);
-      setState(liveModeRef.current ? "voice" : "idle");
-      if (liveModeRef.current) {
-        setLiveSpeaker("agent");
-        setLiveCaption("Listening in demo mode — tap a voice prompt below or type");
-      } else {
-        setShowKeyboard(true);
-        setStatusNotice("Tap Go Live to test with interactive voice prompts, or type below.");
-      }
+    if (!SpeechRecCtor || !navigator.mediaDevices?.getUserMedia) {
+      liveModeRef.current = false;
+      setLiveMode(false);
+      stopMic();
+      setState("idle");
+      setShowKeyboard(true);
+      setStatusNotice("Real microphone input isn't supported in this browser view. Build the Android APK or open in Chrome.");
       return;
     }
 
-    setIsListeningMic(true);
-    setState("voice");
-    if (liveModeRef.current) {
-      setLiveSpeaker("agent");
-      setLiveCaption("Listening… speak naturally");
-    }
-
+    // Require real microphone stream first — never fake voice state without a real mic
     try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        micStreamRef.current = stream;
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        const bins = new Uint8Array(analyser.frequencyBinCount);
-        const measureLevel = () => {
-          analyser.getByteTimeDomainData(bins);
-          let sum = 0;
-          for (let i = 0; i < bins.length; i++) {
-            const v = (bins[i] - 128) / 128;
-            sum += v * v;
-          }
-          const rms = Math.sqrt(sum / bins.length);
-          setMicLevel(Math.min(1, rms * 4.8));
-          micRafRef.current = requestAnimationFrame(measureLevel);
-        };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      setMicAnalyser(analyser);
+
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const measureLevel = () => {
+        analyser.getByteTimeDomainData(bins);
+        let sum = 0;
+        for (let i = 0; i < bins.length; i++) {
+          const v = (bins[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / bins.length);
+        setMicLevel(Math.min(1, rms * 4.8));
         micRafRef.current = requestAnimationFrame(measureLevel);
-      }
+      };
+      micRafRef.current = requestAnimationFrame(measureLevel);
     } catch {
-      setMicLevel(undefined);
+      liveModeRef.current = false;
+      setLiveMode(false);
+      stopMic();
+      setState("idle");
+      setShowKeyboard(true);
+      setStatusNotice("Microphone access was blocked here. Allow mic access in Chrome or build the Android APK.");
+      return;
     }
 
     try {
@@ -2328,16 +2363,12 @@ export default function App() {
       rec.onerror = (event) => {
         const err = event?.error ?? "";
         if (err === "not-allowed" || err === "service-not-allowed" || err === "audio-capture") {
-          stopMic(true);
-          setMicFallback(true);
-          if (liveModeRef.current) {
-            setState("voice");
-            setLiveSpeaker("agent");
-            setLiveCaption("Listening in demo mode — tap a voice prompt below or type");
-          } else {
-            setState("idle");
-            setStatusNotice("Tap Go Live to test with interactive voice prompts, or type below.");
-          }
+          liveModeRef.current = false;
+          setLiveMode(false);
+          stopMic();
+          setState("idle");
+          setShowKeyboard(true);
+          setStatusNotice("Microphone permission was denied. Allow mic access in Chrome or build the Android APK.");
           return;
         }
         if (liveModeRef.current && (err === "no-speech" || err === "aborted")) {
@@ -2374,17 +2405,17 @@ export default function App() {
 
       recognitionRef.current = rec;
       rec.start();
+      setIsListeningMic(true);
+      setState("voice");
+      setLiveSpeaker("agent");
+      setLiveCaption("Listening…");
     } catch {
-      stopMic(true);
-      setMicFallback(true);
-      if (liveModeRef.current) {
-        setState("voice");
-        setLiveSpeaker("agent");
-        setLiveCaption("Listening in demo mode — tap a voice prompt below or type");
-      } else {
-        setState("idle");
-        setStatusNotice("Tap Go Live to test with interactive voice prompts.");
-      }
+      liveModeRef.current = false;
+      setLiveMode(false);
+      stopMic();
+      setState("idle");
+      setShowKeyboard(true);
+      setStatusNotice("Could not start speech recognition in this browser.");
     }
   }, [sendMessage, stopMic]);
 
@@ -2392,27 +2423,11 @@ export default function App() {
     startListeningRef.current = startListening;
   }, [startListening]);
 
-  const simulateSpokenPrompt = (phrase: string) => {
-    if (isBusyRef.current) return;
-    if (ttsEnabled) playChime("tap");
-    stopSpeaking();
-    stopMic(true);
-    setState("voice");
-    setMicLevel(undefined);
-    setLiveSpeaker("user");
-    setLiveCaption(phrase);
-    engineRef.current?.ripple(0.95);
-    simVoiceTimerRef.current = window.setTimeout(() => {
-      void sendMessage(phrase);
-    }, 620);
-  };
-
   const toggleLiveMode = async () => {
     if (liveMode) {
       if (ttsEnabled) playChime("end");
       liveModeRef.current = false;
       setLiveMode(false);
-      setMicFallback(false);
       stopMic();
       stopSpeaking();
       setLiveCaption("");
@@ -2421,12 +2436,7 @@ export default function App() {
       return;
     }
 
-    try {
-      window.speechSynthesis?.getVoices?.();
-    } catch {
-      // ignore
-    }
-
+    unlockSpeechAudio();
     playChime("start");
     liveModeRef.current = true;
     setLiveMode(true);
@@ -2436,12 +2446,7 @@ export default function App() {
     setChatExpanded(false);
     setStatusNotice(null);
     engineRef.current?.ripple(1.25);
-
-    speakText("I'm live and listening. Ask me anything, or tap a prompt below.", () => {
-      if (liveModeRef.current && !isBusyRef.current) {
-        void startListeningRef.current();
-      }
-    });
+    await startListening();
   };
 
   const interruptAndListen = () => {
@@ -2461,6 +2466,7 @@ export default function App() {
       stopMic();
       return;
     }
+    unlockSpeechAudio();
     await startListening();
   };
 
@@ -2510,14 +2516,12 @@ export default function App() {
       // ignore
     }
     setShowApiModal(false);
-    setStatusNotice(cleaned ? "Connected to Gemini 2.5 Flash." : "Switched to Local AI.");
+    setStatusNotice(cleaned ? "Connected to Gemini 2.5 Flash." : "Switched to Offline Basic mode.");
   };
 
   const currentMeta =
     PARTICLE_AGENT_STATES.find((item) => item.id === state) ??
     PARTICLE_AGENT_STATES[0];
-
-  const showWaveform = state === "voice" || state === "speaking";
 
   return (
     <div className="relative flex h-[100dvh] min-h-[540px] w-full flex-col overflow-hidden bg-[#030407] font-sans text-white antialiased selection:bg-sky-400/25">
@@ -2611,7 +2615,7 @@ export default function App() {
               setShowApiModal(true);
             }}
             aria-label="Engine and API settings"
-            title={apiKey ? "Gemini 2.5 Flash Active" : "Engine & Voice Settings"}
+            title={apiKey ? "Gemini 2.5 Flash Active" : "Add Gemini API Key"}
             className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium backdrop-blur-md transition active:scale-95 ${
               apiKey
                 ? "border-sky-400/35 bg-sky-400/12 text-sky-200"
@@ -2619,7 +2623,7 @@ export default function App() {
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{apiKey ? "Gemini Live" : "Local AI"}</span>
+            <span className="hidden sm:inline">{apiKey ? "Gemini Live" : "API Key"}</span>
           </button>
         </div>
       </header>
@@ -2639,24 +2643,15 @@ export default function App() {
           className="h-full w-full bg-transparent"
         />
 
-        {/* Editorial Live Caption & Reactive Waveform */}
-        {!chatExpanded && (liveCaption || showWaveform || liveMode) && (
+        {/* Real Mic Waveform & Editorial Live Caption */}
+        {!chatExpanded && (liveCaption || micAnalyser || isSpeaking) && (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex flex-col items-center gap-2.5 px-5">
-            <LiveWaveform
-              active={showWaveform}
-              mode={state === "speaking" ? "speaking" : "voice"}
-              level={micLevel}
-              mouthRef={mouthRef}
-            />
+            <RealMicWaveform analyser={micAnalyser} />
 
             {liveCaption && (
               <div className="flex max-w-md flex-col items-center gap-1 text-center">
                 <span className="text-[10px] font-semibold tracking-[0.16em] text-white/40 uppercase">
-                  {liveSpeaker === "user"
-                    ? "You"
-                    : micFallback && state === "voice"
-                      ? "Live Demo"
-                      : "Dark AI"}
+                  {liveSpeaker === "user" ? "You" : "Dark AI"}
                 </span>
                 <p className="line-clamp-3 text-[15px] leading-snug font-normal tracking-[-0.01em] text-white/90 drop-shadow-[0_2px_12px_rgba(0,0,0,0.9)]">
                   {liveCaption}
@@ -2664,7 +2659,7 @@ export default function App() {
               </div>
             )}
 
-            {isSpeaking && (
+            {isSpeaking ? (
               <button
                 type="button"
                 onClick={(e) => {
@@ -2676,6 +2671,22 @@ export default function App() {
                 <Hand className="h-3.5 w-3.5 text-sky-300" />
                 <span>Interrupt</span>
               </button>
+            ) : (
+              liveSpeaker === "agent" &&
+              lastSpokenTextRef.current && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    unlockSpeechAudio();
+                    speakText(lastSpokenTextRef.current);
+                  }}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-zinc-950/70 px-3 py-1 text-[11px] font-medium text-white/75 backdrop-blur-xl transition hover:border-white/25 hover:text-white active:scale-95"
+                >
+                  <Volume2 className="h-3 w-3 text-sky-300" />
+                  <span>Speak aloud</span>
+                </button>
+              )
             )}
           </div>
         )}
@@ -2698,6 +2709,7 @@ export default function App() {
                       onClick={() => {
                         setMessages([]);
                         setLiveCaption("");
+                        lastSpokenTextRef.current = "";
                         if (!liveMode) setState("idle");
                         engineRef.current?.pulse();
                       }}
@@ -2785,7 +2797,7 @@ export default function App() {
       {/* Bottom Flagship Control Dock */}
       <footer className="relative z-20 flex w-full shrink-0 flex-col items-center gap-3 px-3 pt-1 pb-[max(1.1rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-6">
         {statusNotice && (
-          <p className="max-w-md rounded-full border border-white/10 bg-zinc-950/80 px-3.5 py-1 text-center text-[11px] text-white/70 backdrop-blur-md">
+          <p className="max-w-md rounded-2xl border border-white/10 bg-zinc-950/85 px-3.5 py-1.5 text-center text-[11px] leading-relaxed text-white/75 backdrop-blur-md">
             {statusNotice}
           </p>
         )}
@@ -2823,24 +2835,20 @@ export default function App() {
           </div>
         )}
 
-        {/* Contextual Prompt Pills */}
-        {!showKeyboard && !showStates && (
+        {/* Starter Prompt Pills (when idle with empty chat) */}
+        {!showKeyboard && !showStates && !liveMode && messages.length === 0 && (
           <div className="flex w-full max-w-xl flex-nowrap items-center gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:justify-center">
-            {(liveMode ? LIVE_VOICE_PHRASES : messages.length === 0 ? STARTER_PROMPTS : []).map(
-              (phrase) => (
-                <button
-                  key={phrase}
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() =>
-                    liveMode ? simulateSpokenPrompt(phrase) : void sendMessage(phrase)
-                  }
-                  className="shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs text-white/75 backdrop-blur-md transition hover:border-white/25 hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-40"
-                >
-                  {liveMode ? `“${phrase}”` : phrase}
-                </button>
-              ),
-            )}
+            {STARTER_PROMPTS.map((phrase) => (
+              <button
+                key={phrase}
+                type="button"
+                disabled={isBusy}
+                onClick={() => void sendMessage(phrase)}
+                className="shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs text-white/75 backdrop-blur-md transition hover:border-white/25 hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-40"
+              >
+                {phrase}
+              </button>
+            ))}
           </div>
         )}
 
@@ -3021,7 +3029,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Speech Pace */}
             <div className="mb-4">
               <label className="mb-2 block text-[11px] font-medium tracking-wider text-white/50 uppercase">
                 Voice Pace
@@ -3048,11 +3055,10 @@ export default function App() {
               </div>
             </div>
 
-            {/* Voice Output Toggle */}
             <div className="mb-4 flex items-center justify-between rounded-2xl border border-white/10 bg-black px-3.5 py-2.5">
               <div>
                 <p className="text-xs font-medium text-white">Spoken Replies</p>
-                <p className="text-[11px] text-white/45">Lip-synced audio output</p>
+                <p className="text-[11px] text-white/45">Real device speech output</p>
               </div>
               <button
                 type="button"
@@ -3072,13 +3078,12 @@ export default function App() {
               </button>
             </div>
 
-            {/* Gemini API Key */}
             <div className="mb-4">
               <label className="mb-1.5 block text-[11px] font-medium tracking-wider text-white/50 uppercase">
-                Gemini API Key (Optional)
+                Gemini API Key (For Real AI)
               </label>
               <p className="mb-2 text-[11px] leading-relaxed text-white/50">
-                Runs in Local AI mode by default. Add a key to connect live{" "}
+                Paste a Gemini API key to connect live{" "}
                 <code className="text-white/75">gemini-2.5-flash</code>—stored
                 only in your browser.
               </p>
@@ -3104,7 +3109,7 @@ export default function App() {
                       // ignore
                     }
                     setShowApiModal(false);
-                    setStatusNotice("Switched to Local AI.");
+                    setStatusNotice("Switched to Offline Basic mode.");
                   }}
                   className="mr-auto rounded-full px-3 py-2 text-xs text-red-300 hover:bg-red-500/10"
                 >
