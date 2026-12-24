@@ -1,5 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">GIF Lens</string>
-    <string name="accessibility_service_desc">Lets GIF Lens capture a single GIF frame on screen instantly without showing the screen-share popup every time.</string>
+    <string name="app_name">GD Overlay Bot</string>
+    <string name="accessibility_service_label">GD Overlay Bot Auto-Tapper</string>
+    <string name="accessibility_service_description">Allows GD Overlay Bot to perform automatic screen taps and holds while playing Geometry Dash.</string>
 </resources>

@@ -12,6 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-
-rootProject.name = "GifLens"
+rootProject.name = "GeometryDashOverlayBot"
 include(":app")

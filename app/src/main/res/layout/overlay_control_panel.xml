@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/overlayRoot"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="10dp"
+    android:background="@drawable/overlay_panel_bg">
+
+    <LinearLayout
+        android:id="@+id/dragHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/tvTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="GD BOT"
+            android:textColor="#00E676"
+            android:textStyle="bold"
+            android:textSize="13sp"
+            android:paddingEnd="10dp" />
+
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="IDLE"
+            android:textColor="#CFD8DC"
+            android:textSize="11sp"
+            android:paddingEnd="8dp" />
+
+        <TextView
+            android:id="@+id/btnMinimize"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:text="—"
+            android:textColor="#FFFFFF"
+            android:gravity="center"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btnClose"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:text="✕"
+            android:textColor="#FF5252"
+            android:gravity="center"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/controlsContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="8dp">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnMode"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="VISION"
+                android:textSize="11sp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btnToggleRun"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="START"
+                android:textSize="11sp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btnRecord"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="REC"
+                android:textSize="11sp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/visionSettingsRow"
+            android:layout_width="210dp"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="6dp">
+
+            <TextView
+                android:id="@+id/tvSensitivity"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Spike Sensitivity: 38"
+                android:textColor="#B0BEC5"
+                android:textSize="11sp" />
+
+            <SeekBar
+                android:id="@+id/seekSensitivity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="38" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnMacroTapPad"
+            android:layout_width="210dp"
+            android:layout_height="44dp"
+            android:text="TAP HERE WHILE RECORDING"
+            android:textSize="11sp"
+            android:layout_marginTop="6dp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+</LinearLayout>
