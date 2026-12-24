@@ -1,7 +1,0 @@
-<resources>
-    <style name="Theme.GDBotOverlay" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#00E676</item>
-        <item name="colorSecondary">#00B0FF</item>
-        <item name="android:windowBackground">#11131A</item>
-    </style>
-</resources>

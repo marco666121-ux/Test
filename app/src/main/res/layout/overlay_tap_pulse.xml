@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<View xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/tapPulseView"
-    android:layout_width="34dp"
-    android:layout_height="34dp"
-    android:background="@drawable/tap_pulse_dot"
-    android:visibility="invisible" />
