@@ -24,19 +24,13 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val serviceIntent = Intent(this, OverlayBotService::class.java).apply {
-                action = OverlayBotService.ACTION_START
+                action = OverlayBotService.ACTION_START_WITH_VISION
                 putExtra(OverlayBotService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(OverlayBotService.EXTRA_RESULT_DATA, result.data)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
-            }
-            Toast.makeText(this, "Floating bot launched! Open Geometry Dash.", Toast.LENGTH_SHORT).show()
-            moveTaskToBack(true)
+            launchService(serviceIntent)
         } else {
-            Toast.makeText(this, "Screen capture permission is needed for Vision mode.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Screen capture denied. You can still use Controls Only mode.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -60,22 +54,45 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnLaunchOverlay).setOnClickListener {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Please grant Overlay permission first.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (AutoTapAccessibilityService.instance == null) {
-                Toast.makeText(this, "Please enable GD Overlay Bot in Accessibility settings.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
+            if (!verifyPrerequisites()) return@setOnClickListener
             val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+        }
+
+        findViewById<Button>(R.id.btnLaunchControlsOnly).setOnClickListener {
+            if (!verifyPrerequisites()) return@setOnClickListener
+            val serviceIntent = Intent(this, OverlayBotService::class.java).apply {
+                action = OverlayBotService.ACTION_START_CONTROLS_ONLY
+            }
+            launchService(serviceIntent)
         }
 
         findViewById<Button>(R.id.btnStopOverlay).setOnClickListener {
             stopService(Intent(this, OverlayBotService::class.java))
             Toast.makeText(this, "Overlay bot stopped.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun verifyPrerequisites(): Boolean {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Step 1: Grant Overlay permission first.", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        if (AutoTapAccessibilityService.instance == null) {
+            Toast.makeText(this, "Step 2: Turn ON GD Overlay Bot in Accessibility settings.", Toast.LENGTH_LONG).show()
+            return false
+        }
+        return true
+    }
+
+    private fun launchService(intent: Intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+        Toast.makeText(this, "Floating bot ready! Open Geometry Dash.", Toast.LENGTH_SHORT).show()
+        moveTaskToBack(true)
     }
 
     override fun onResume() {
@@ -96,7 +113,7 @@ class MainActivity : AppCompatActivity() {
         tvAccessibilityStatus.text = if (accessibilityOk) {
             "2. Accessibility Auto-Tap: ENABLED"
         } else {
-            "2. Accessibility Auto-Tap: DISABLED"
+            "2. Accessibility Auto-Tap: DISABLED (Required to touch screen)"
         }
     }
 }

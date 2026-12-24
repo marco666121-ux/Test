@@ -63,7 +63,12 @@ class MacroEngine(private val context: Context) {
         saveToDisk()
     }
 
-    fun startPlayback(tapX: Float, tapY: Float, onFinished: () -> Unit) {
+    fun startPlayback(
+        tapXProvider: () -> Float,
+        tapYProvider: () -> Float,
+        onTapFired: () -> Unit,
+        onFinished: () -> Unit
+    ) {
         if (events.isEmpty()) {
             onFinished()
             return
@@ -76,10 +81,11 @@ class MacroEngine(private val context: Context) {
             handler.postDelayed({
                 if (isPlaying) {
                     AutoTapAccessibilityService.instance?.performTap(
-                        x = tapX,
-                        y = tapY,
+                        x = tapXProvider(),
+                        y = tapYProvider(),
                         durationMs = evt.durationMs,
-                        minGapMs = 20L
+                        minGapMs = 15L,
+                        onDispatched = onTapFired
                     )
                 }
             }, evt.offsetMs)

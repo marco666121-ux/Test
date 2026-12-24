@@ -1,16 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Hollow border-only sensor frame so the overlay never blocks or pollutes sampled pixels -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/sensorBoxRoot"
-    android:layout_width="52dp"
-    android:layout_height="52dp"
-    android:background="@drawable/sensor_box_idle">
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:text="+"
-        android:textColor="#CCFFFFFF"
-        android:textSize="16sp"
-        android:textStyle="bold" />
-</FrameLayout>
+    android:layout_width="44dp"
+    android:layout_height="44dp"
+    android:background="@drawable/sensor_box_idle" />

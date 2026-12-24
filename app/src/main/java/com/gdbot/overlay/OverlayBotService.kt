@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.media.projection.MediaProjectionManager
@@ -16,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -31,6 +33,11 @@ import androidx.core.app.NotificationCompat
 class OverlayBotService : Service() {
 
     enum class BotMode { VISION, MACRO }
+    enum class VisionAction(val label: String) {
+        SINGLE_TAP("ACT: 1-TAP"),
+        DOUBLE_TAP("ACT: 2x TAP"),
+        SHORT_HOLD("ACT: HOLD")
+    }
 
     private lateinit var windowManager: WindowManager
     private lateinit var macroEngine: MacroEngine
@@ -38,14 +45,48 @@ class OverlayBotService : Service() {
 
     private var controlView: View? = null
     private var sensorView: View? = null
+    private var sensorParams: WindowManager.LayoutParams? = null
+    private var tapPulseView: View? = null
+    private var tapPulseParams: WindowManager.LayoutParams? = null
+
     private var visionDetector: ScreenVisionDetector? = null
+    private var tvSignalReadout: TextView? = null
+    private var tvAccBadge: TextView? = null
 
     private var currentMode: BotMode = BotMode.VISION
+    private var currentVisionAction: VisionAction = VisionAction.SINGLE_TAP
     private var isMinimized: Boolean = false
+    private var isSpamming: Boolean = false
 
     private var screenWidth: Int = 1080
     private var screenHeight: Int = 2400
     private var screenDensity: Int = 420
+
+    private val spamRunnable = object : Runnable {
+        override fun run() {
+            if (!isSpamming) return
+            val (tx, ty) = currentTapPoint()
+            AutoTapAccessibilityService.instance?.performTap(
+                x = tx,
+                y = ty,
+                durationMs = 35L,
+                minGapMs = 20L,
+                onDispatched = { flashTapPulse(tx, ty) }
+            )
+            mainHandler.postDelayed(this, 110L)
+        }
+    }
+
+    private val statusMonitorRunnable = object : Runnable {
+        override fun run() {
+            val accOk = AutoTapAccessibilityService.instance != null
+            tvAccBadge?.let { badge ->
+                badge.text = if (accOk) "TAP OK" else "NO ACC!"
+                badge.setTextColor(if (accOk) Color.parseColor("#00E676") else Color.parseColor("#FF5252"))
+            }
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,20 +104,23 @@ class OverlayBotService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startAsForegroundService()
+        val withVision = intent?.action == ACTION_START_WITH_VISION
+        startAsForegroundService(withVision)
 
         if (controlView == null) {
             createControlOverlay()
             createSensorOverlay()
+            createTapPulseOverlay()
+            mainHandler.post(statusMonitorRunnable)
         }
 
-        if (intent?.action == ACTION_START && visionDetector == null) {
-            val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
+        if (withVision && visionDetector == null) {
+            val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
             @Suppress("DEPRECATION")
             val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+                intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
             } else {
-                intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                intent?.getParcelableExtra(EXTRA_RESULT_DATA)
             }
 
             if (resultCode != -1 && resultData != null) {
@@ -89,8 +133,18 @@ class OverlayBotService : Service() {
                         initialWidth = screenWidth,
                         initialHeight = screenHeight,
                         initialDensity = screenDensity,
+                        screenSizeProvider = {
+                            updateDisplayMetrics()
+                            Pair(screenWidth, screenHeight)
+                        },
                         sensorRectProvider = { getSensorRectOnScreen() },
-                        onObstacleDetected = { triggerVisionJump() }
+                        onSignalSample = { score, thr ->
+                            mainHandler.post {
+                                val sens = visionDetector?.sensitivity ?: 72
+                                tvSignalReadout?.text = "SIG: $score / THR: $thr  (Sens: $sens)"
+                            }
+                        },
+                        onObstacleDetected = { triggerVisionAction() }
                     ).also { it.start() }
                 }
             }
@@ -98,7 +152,7 @@ class OverlayBotService : Service() {
         return START_STICKY
     }
 
-    private fun startAsForegroundService() {
+    private fun startAsForegroundService(withMediaProjection: Boolean) {
         val channelId = "gd_overlay_bot_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -111,13 +165,13 @@ class OverlayBotService : Service() {
         }
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("GD Overlay Bot Running")
+            .setContentTitle("GD Overlay Bot v2 Running")
             .setContentText("Floating controls active over Geometry Dash")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && withMediaProjection) {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
@@ -130,11 +184,24 @@ class OverlayBotService : Service() {
 
     @Suppress("DEPRECATION")
     private fun updateDisplayMetrics() {
-        val dm = DisplayMetrics()
-        windowManager.defaultDisplay.getRealMetrics(dm)
-        screenWidth = dm.widthPixels
-        screenHeight = dm.heightPixels
-        screenDensity = dm.densityDpi
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            screenWidth = bounds.width()
+            screenHeight = bounds.height()
+            screenDensity = resources.configuration.densityDpi
+        } else {
+            val dm = DisplayMetrics()
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            screenWidth = dm.widthPixels
+            screenHeight = dm.heightPixels
+            screenDensity = dm.densityDpi
+        }
+    }
+
+    private fun currentTapPoint(): Pair<Float, Float> {
+        updateDisplayMetrics()
+        // Always tap in the lower-right open area away from the top-left HUD.
+        return Pair(screenWidth * 0.82f, screenHeight * 0.72f)
     }
 
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
@@ -148,8 +215,8 @@ class OverlayBotService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 32
-            y = 80
+            x = 24
+            y = 48
         }
 
         val dragHeader = view.findViewById<View>(R.id.dragHeader)
@@ -157,13 +224,31 @@ class OverlayBotService : Service() {
         val tvStatus = view.findViewById<TextView>(R.id.tvStatus)
         val btnMinimize = view.findViewById<TextView>(R.id.btnMinimize)
         val btnClose = view.findViewById<TextView>(R.id.btnClose)
+
+        val btnOneTap = view.findViewById<Button>(R.id.btnOneTap)
+        val btnDoubleTap = view.findViewById<Button>(R.id.btnDoubleTap)
+        val btnHoldToggle = view.findViewById<Button>(R.id.btnHoldToggle)
+        val btnSpamToggle = view.findViewById<Button>(R.id.btnSpamToggle)
+
         val btnMode = view.findViewById<Button>(R.id.btnMode)
+        val btnVisionAction = view.findViewById<Button>(R.id.btnVisionAction)
         val btnToggleRun = view.findViewById<Button>(R.id.btnToggleRun)
         val btnRecord = view.findViewById<Button>(R.id.btnRecord)
         val visionSettingsRow = view.findViewById<View>(R.id.visionSettingsRow)
-        val tvSensitivity = view.findViewById<TextView>(R.id.tvSensitivity)
         val seekSensitivity = view.findViewById<SeekBar>(R.id.seekSensitivity)
         val btnMacroTapPad = view.findViewById<Button>(R.id.btnMacroTapPad)
+
+        tvAccBadge = view.findViewById(R.id.tvAccBadge)
+        tvSignalReadout = view.findViewById(R.id.tvSignalReadout)
+
+        tvAccBadge?.setOnClickListener {
+            if (AutoTapAccessibilityService.instance == null) {
+                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            }
+        }
 
         attachDragListener(dragHeader, view, params)
 
@@ -173,15 +258,86 @@ class OverlayBotService : Service() {
             btnMinimize.text = if (isMinimized) "+" else "—"
         }
 
-        btnClose.setOnClickListener {
-            stopSelf()
+        btnClose.setOnClickListener { stopSelf() }
+
+        // 1-TAP instant jump / test button
+        btnOneTap.setOnClickListener {
+            val acc = AutoTapAccessibilityService.instance
+            if (acc == null) {
+                tvStatus.text = "ENABLE ACC!"
+                return@setOnClickListener
+            }
+            val (tx, ty) = currentTapPoint()
+            acc.performTap(tx, ty, durationMs = 45L, minGapMs = 15L) { flashTapPulse(tx, ty) }
+            tvStatus.text = "1-TAP!"
+        }
+
+        // 2x TAP (Double Click)
+        btnDoubleTap.setOnClickListener {
+            val acc = AutoTapAccessibilityService.instance
+            if (acc == null) {
+                tvStatus.text = "ENABLE ACC!"
+                return@setOnClickListener
+            }
+            val (tx, ty) = currentTapPoint()
+            acc.performDoubleTap(tx, ty, tapDurationMs = 40L, gapMs = 125L) { flashTapPulse(tx, ty) }
+            tvStatus.text = "2x TAP!"
+        }
+
+        // 1-Click & Hold toggle (continuous finger hold for Ship / Wave / Robot)
+        btnHoldToggle.setOnClickListener {
+            val acc = AutoTapAccessibilityService.instance
+            if (acc == null) {
+                tvStatus.text = "ENABLE ACC!"
+                return@setOnClickListener
+            }
+            if (acc.isHolding) {
+                acc.stopHold()
+                btnHoldToggle.text = "HOLD"
+                tvStatus.text = "RELEASED"
+            } else {
+                stopSpam(btnSpamToggle)
+                val (tx, ty) = currentTapPoint()
+                acc.startHold(tx, ty)
+                flashTapPulse(tx, ty)
+                btnHoldToggle.text = "HOLDING"
+                tvStatus.text = "HOLD ON"
+            }
+        }
+
+        // Spam tap toggle (for UFO / fast wave)
+        btnSpamToggle.setOnClickListener {
+            val acc = AutoTapAccessibilityService.instance
+            if (acc == null) {
+                tvStatus.text = "ENABLE ACC!"
+                return@setOnClickListener
+            }
+            if (isSpamming) {
+                stopSpam(btnSpamToggle)
+                tvStatus.text = "IDLE"
+            } else {
+                acc.stopHold()
+                btnHoldToggle.text = "HOLD"
+                isSpamming = true
+                btnSpamToggle.text = "STOP SPAM"
+                tvStatus.text = "SPAMMING"
+                mainHandler.post(spamRunnable)
+            }
+        }
+
+        // Cycle Vision trigger action (1-Tap -> 2x Tap -> Short Hold)
+        btnVisionAction.setOnClickListener {
+            val values = VisionAction.values()
+            currentVisionAction = values[(currentVisionAction.ordinal + 1) % values.size]
+            btnVisionAction.text = currentVisionAction.label
         }
 
         btnMode.setOnClickListener {
-            stopAllBotActivity(btnToggleRun, btnRecord, btnMacroTapPad, tvStatus)
+            stopAllBotActivity(btnToggleRun, btnRecord, btnHoldToggle, btnSpamToggle, btnMacroTapPad, tvStatus)
             currentMode = if (currentMode == BotMode.VISION) BotMode.MACRO else BotMode.VISION
             if (currentMode == BotMode.VISION) {
                 btnMode.text = "VISION"
+                btnVisionAction.visibility = View.VISIBLE
                 visionSettingsRow.visibility = View.VISIBLE
                 btnRecord.visibility = View.GONE
                 btnMacroTapPad.visibility = View.GONE
@@ -189,6 +345,7 @@ class OverlayBotService : Service() {
                 tvStatus.text = "IDLE"
             } else {
                 btnMode.text = "MACRO"
+                btnVisionAction.visibility = View.GONE
                 visionSettingsRow.visibility = View.GONE
                 btnRecord.visibility = View.VISIBLE
                 sensorView?.visibility = View.GONE
@@ -199,14 +356,19 @@ class OverlayBotService : Service() {
         seekSensitivity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val clamped = progress.coerceIn(1, 100)
-                tvSensitivity.text = "Spike Sensitivity: $clamped"
                 visionDetector?.sensitivity = clamped
+                val thr = visionDetector?.currentThreshold()?.toInt() ?: (45 - (clamped * 0.40f).toInt())
+                tvSignalReadout?.text = "SIG: -- / THR: $thr  (Sens: $clamped)"
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
         btnToggleRun.setOnClickListener {
+            if (AutoTapAccessibilityService.instance == null) {
+                tvStatus.text = "ENABLE ACC!"
+                return@setOnClickListener
+            }
             if (currentMode == BotMode.VISION) {
                 val detector = visionDetector
                 if (detector == null) {
@@ -214,6 +376,7 @@ class OverlayBotService : Service() {
                     return@setOnClickListener
                 }
                 detector.isActive = !detector.isActive
+                setSensorTouchable(!detector.isActive)
                 if (detector.isActive) {
                     btnToggleRun.text = "STOP"
                     tvStatus.text = "VISION ON"
@@ -232,17 +395,26 @@ class OverlayBotService : Service() {
                         btnRecord.text = "REC"
                         btnMacroTapPad.visibility = View.GONE
                     }
-                    updateDisplayMetrics()
-                    val tapX = screenWidth * 0.78f
-                    val tapY = screenHeight * 0.65f
+                    if (macroEngine.eventCount() == 0) {
+                        tvStatus.text = "REC FIRST!"
+                        return@setOnClickListener
+                    }
                     btnToggleRun.text = "STOP"
                     tvStatus.text = "PLAYING"
-                    macroEngine.startPlayback(tapX, tapY) {
-                        mainHandler.post {
-                            btnToggleRun.text = "START"
-                            tvStatus.text = "DONE (${macroEngine.eventCount()})"
+                    macroEngine.startPlayback(
+                        tapXProvider = { currentTapPoint().first },
+                        tapYProvider = { currentTapPoint().second },
+                        onTapFired = {
+                            val (tx, ty) = currentTapPoint()
+                            flashTapPulse(tx, ty)
+                        },
+                        onFinished = {
+                            mainHandler.post {
+                                btnToggleRun.text = "START"
+                                tvStatus.text = "DONE (${macroEngine.eventCount()})"
+                            }
                         }
-                    }
+                    )
                 }
             }
         }
@@ -293,56 +465,124 @@ class OverlayBotService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = (screenWidth * 0.42f).toInt()
-            y = (screenHeight * 0.58f).toInt()
+            y = (screenHeight * 0.56f).toInt()
         }
 
         attachDragListener(view, view, params)
         windowManager.addView(view, params)
         sensorView = view
+        sensorParams = params
+    }
+
+    @SuppressLint("InflateParams")
+    private fun createTapPulseOverlay() {
+        val view = LayoutInflater.from(this).inflate(R.layout.overlay_tap_pulse, null)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        windowManager.addView(view, params)
+        tapPulseView = view
+        tapPulseParams = params
+    }
+
+    private fun flashTapPulse(x: Float, y: Float) {
+        mainHandler.post {
+            val view = tapPulseView ?: return@post
+            val params = tapPulseParams ?: return@post
+            params.x = (x - 45).toInt().coerceAtLeast(0)
+            params.y = (y - 45).toInt().coerceAtLeast(0)
+            try {
+                windowManager.updateViewLayout(view, params)
+                view.visibility = View.VISIBLE
+                mainHandler.postDelayed({ view.visibility = View.INVISIBLE }, 130L)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun setSensorTouchable(touchable: Boolean) {
+        val view = sensorView ?: return
+        val params = sensorParams ?: return
+        params.flags = if (touchable) {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (_: Exception) {
+        }
     }
 
     private fun getSensorRectOnScreen(): Rect {
         val view = sensorView ?: return Rect(400, 500, 480, 580)
         val loc = IntArray(2)
         view.getLocationOnScreen(loc)
-        // Sample inside the box border so the overlay's own border doesn't trigger detection.
-        val inset = 10
+        // Inset past the 2dp border so only pure Geometry Dash pixels are sampled.
+        val inset = 12
         return Rect(
             loc[0] + inset,
             loc[1] + inset,
-            (loc[0] + view.width - inset).coerceAtLeast(loc[0] + inset + 4),
-            (loc[1] + view.height - inset).coerceAtLeast(loc[1] + inset + 4)
+            (loc[0] + view.width - inset).coerceAtLeast(loc[0] + inset + 6),
+            (loc[1] + view.height - inset).coerceAtLeast(loc[1] + inset + 6)
         )
     }
 
-    private fun triggerVisionJump() {
-        updateDisplayMetrics()
-        // Tap an open area on the right side of the screen (away from the top-left HUD).
-        val tapX = screenWidth * 0.80f
-        val tapY = screenHeight * 0.65f
-        AutoTapAccessibilityService.instance?.performTap(tapX, tapY, durationMs = 45L, minGapMs = 180L)
+    private fun triggerVisionAction() {
+        val acc = AutoTapAccessibilityService.instance ?: return
+        val (tx, ty) = currentTapPoint()
+        when (currentVisionAction) {
+            VisionAction.SINGLE_TAP -> acc.performTap(tx, ty, durationMs = 45L, minGapMs = 150L) {
+                flashTapPulse(tx, ty)
+            }
+            VisionAction.DOUBLE_TAP -> acc.performDoubleTap(tx, ty, tapDurationMs = 40L, gapMs = 120L) {
+                flashTapPulse(tx, ty)
+            }
+            VisionAction.SHORT_HOLD -> acc.performTap(tx, ty, durationMs = 260L, minGapMs = 280L) {
+                flashTapPulse(tx, ty)
+            }
+        }
 
         mainHandler.post {
             sensorView?.setBackgroundResource(R.drawable.sensor_box_triggered)
             mainHandler.postDelayed({
                 sensorView?.setBackgroundResource(R.drawable.sensor_box_idle)
-            }, 140L)
+            }, 130L)
         }
+    }
+
+    private fun stopSpam(btnSpamToggle: Button) {
+        isSpamming = false
+        mainHandler.removeCallbacks(spamRunnable)
+        btnSpamToggle.text = "SPAM"
     }
 
     private fun stopAllBotActivity(
         btnToggleRun: Button,
         btnRecord: Button,
+        btnHoldToggle: Button,
+        btnSpamToggle: Button,
         btnMacroTapPad: View,
         tvStatus: TextView
     ) {
         visionDetector?.isActive = false
+        setSensorTouchable(true)
         macroEngine.stopPlayback()
-        if (macroEngine.isRecording) {
-            macroEngine.stopRecording()
-        }
+        if (macroEngine.isRecording) macroEngine.stopRecording()
+        AutoTapAccessibilityService.instance?.stopHold()
+        stopSpam(btnSpamToggle)
+
         btnToggleRun.text = "START"
         btnRecord.text = "REC"
+        btnHoldToggle.text = "HOLD"
         btnMacroTapPad.visibility = View.GONE
         tvStatus.text = "IDLE"
     }
@@ -379,18 +619,24 @@ class OverlayBotService : Service() {
     }
 
     override fun onDestroy() {
+        isSpamming = false
+        mainHandler.removeCallbacksAndMessages(null)
+        AutoTapAccessibilityService.instance?.stopHold()
         visionDetector?.stop()
         visionDetector = null
         macroEngine.stopPlayback()
         controlView?.let { windowManager.removeView(it) }
         sensorView?.let { windowManager.removeView(it) }
+        tapPulseView?.let { windowManager.removeView(it) }
         controlView = null
         sensorView = null
+        tapPulseView = null
         super.onDestroy()
     }
 
     companion object {
-        const val ACTION_START = "com.gdbot.overlay.ACTION_START"
+        const val ACTION_START_WITH_VISION = "com.gdbot.overlay.ACTION_START_WITH_VISION"
+        const val ACTION_START_CONTROLS_ONLY = "com.gdbot.overlay.ACTION_START_CONTROLS_ONLY"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         private const val NOTIFICATION_ID = 1042

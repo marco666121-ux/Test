@@ -1,80 +1,116 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="24dp"
-    android:gravity="center_horizontal">
+    android:fillViewport="true">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="GD Overlay Bot"
-        android:textColor="#00E676"
-        android:textSize="28sp"
-        android:textStyle="bold"
-        android:layout_marginTop="24dp" />
-
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Floating screen overlay auto-tapper with Vision Spike Detection and Macro Replay for Geometry Dash."
-        android:textColor="#B0BEC5"
-        android:textSize="14sp"
-        android:gravity="center"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="28dp" />
+        android:orientation="vertical"
+        android:padding="20dp">
 
-    <TextView
-        android:id="@+id/tvOverlayStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="1. Overlay Permission: Checking..."
-        android:textColor="#FFFFFF"
-        android:textSize="15sp"
-        android:padding="12dp"
-        android:background="#1D2233" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="GD Overlay Bot v2"
+            android:textColor="#00E676"
+            android:textSize="26sp"
+            android:textStyle="bold"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="12dp" />
 
-    <Button
-        android:id="@+id/btnGrantOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Grant Draw Over Other Apps"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="16dp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Floating touch overlay with 1-Tap, Double-Tap, Continuous Hold, Spam, Vision Auto-Jump, and Macro Replay."
+            android:textColor="#B0BEC5"
+            android:textSize="13sp"
+            android:gravity="center"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="20dp" />
 
-    <TextView
-        android:id="@+id/tvAccessibilityStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="2. Accessibility Auto-Tap: Checking..."
-        android:textColor="#FFFFFF"
-        android:textSize="15sp"
-        android:padding="12dp"
-        android:background="#1D2233" />
+        <TextView
+            android:id="@+id/tvOverlayStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="1. Overlay Permission: Checking..."
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:padding="10dp"
+            android:background="#1D2233" />
 
-    <Button
-        android:id="@+id/btnEnableAccessibility"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Enable Accessibility Service"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="28dp" />
+        <Button
+            android:id="@+id/btnGrantOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Grant Draw Over Other Apps"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="12dp" />
 
-    <Button
-        android:id="@+id/btnLaunchOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:text="Launch Floating Overlay Bot"
-        android:textSize="16sp"
-        android:textStyle="bold" />
+        <TextView
+            android:id="@+id/tvAccessibilityStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="2. Accessibility Auto-Tap: Checking..."
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:padding="10dp"
+            android:background="#1D2233" />
 
-    <Button
-        android:id="@+id/btnStopOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Stop Overlay Service"
-        android:layout_marginTop="10dp"
-        style="?attr/materialButtonOutlinedStyle" />
+        <Button
+            android:id="@+id/btnEnableAccessibility"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Enable Accessibility Service"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="16dp" />
 
-</LinearLayout>
+        <Button
+            android:id="@+id/btnLaunchOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:text="Launch Floating Overlay (Vision + Controls)"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnLaunchControlsOnly"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Launch Controls Only (No Screen Capture)"
+            android:layout_marginTop="8dp"
+            style="?attr/materialButtonOutlinedStyle" />
+
+        <Button
+            android:id="@+id/btnStopOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Stop Overlay Service"
+            android:layout_marginTop="8dp"
+            style="?attr/materialButtonOutlinedStyle" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Hard-Level Learning Guide"
+            android:textColor="#00B0FF"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginTop="24dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#CFD8DC"
+            android:textSize="13sp"
+            android:lineSpacingExtra="4dp"
+            android:layout_marginTop="6dp"
+            android:text="• Tap TEST on the overlay first—you should see a blue ring flash and your cube jump.
+• Use HOLD (1-click hold) for smooth Ship, Robot, and Wave stretches without lifting your finger.
+• Use 2x TAP for tight double-orb / UFO bounces.
+• In Vision mode, drag the hollow green box 1.5–2 cube widths ahead of your cube and watch SIG vs THR; raise sensitivity until spikes cross THR.
+• To master Hard / Insane / Demon levels, play in Geometry Dash Practice Mode, turn off Auto-Checkpoints, drill one section at a time, and record a Macro for tricky rhythm parts." />
+
+    </LinearLayout>
+</ScrollView>

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">GD Overlay Bot</string>
+    <string name="app_name">GD Overlay Bot v2</string>
     <string name="accessibility_service_label">GD Overlay Bot Auto-Tapper</string>
-    <string name="accessibility_service_description">Allows GD Overlay Bot to perform automatic screen taps and holds while playing Geometry Dash.</string>
+    <string name="accessibility_service_description">Allows GD Overlay Bot to perform automatic single taps, double taps, continuous holds, and macro playback in Geometry Dash.</string>
 </resources>

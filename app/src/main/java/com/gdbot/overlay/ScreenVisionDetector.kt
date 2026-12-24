@@ -12,19 +12,21 @@ import android.os.SystemClock
 import kotlin.math.abs
 
 /**
- * Captures frames via MediaProjection and watches the screen region under the
- * draggable Sensor Box overlay for high-contrast spike/obstacle changes.
- * Automatically resizes when the device rotates into landscape mode for Geometry Dash.
+ * Captures screen frames via MediaProjection and analyzes ONLY the hollow interior
+ * of the Sensor Box overlay. Maps screen coordinates proportionally onto the active
+ * ImageReader dimensions so portrait/landscape switches never misalign.
  */
 class ScreenVisionDetector(
     private val mediaProjection: MediaProjection,
     initialWidth: Int,
     initialHeight: Int,
     initialDensity: Int,
+    private val screenSizeProvider: () -> Pair<Int, Int>,
     private val sensorRectProvider: () -> Rect,
+    private val onSignalSample: (score: Int, threshold: Int) -> Unit,
     private val onObstacleDetected: () -> Unit
 ) {
-    private val captureScale = 2 // Downscale 2x for fast, low-latency sampling
+    private val captureScale = 2
     @Volatile
     private var capWidth = (initialWidth / captureScale).coerceAtLeast(160)
     @Volatile
@@ -39,12 +41,15 @@ class ScreenVisionDetector(
     @Volatile
     var isActive: Boolean = false
 
-    /** Sensitivity 1..100 (higher = more sensitive to obstacle contrast). */
+    /** Sensitivity 1..100 (default 72 -> threshold ~16). */
     @Volatile
-    var sensitivity: Int = 38
+    var sensitivity: Int = 72
 
     @Volatile
     private var lastTriggerMs: Long = 0L
+
+    @Volatile
+    private var lastUiUpdateMs: Long = 0L
 
     private var baselineLuma: Float = -1f
     private var baselineEdge: Float = -1f
@@ -62,7 +67,6 @@ class ScreenVisionDetector(
         workerThread = thread
         workerHandler = handler
 
-        // Android 14+ requires registering a callback before createVirtualDisplay.
         mediaProjection.registerCallback(projectionCallback, handler)
 
         val reader = createImageReader(capWidth, capHeight, handler)
@@ -127,14 +131,30 @@ class ScreenVisionDetector(
         }
     }
 
+    fun currentThreshold(): Float = (45f - sensitivity * 0.40f).coerceIn(5f, 44f)
+
     private fun analyzeFrame(image: android.media.Image) {
         val imgW = image.width
         val imgH = image.height
+        val (scrW, scrH) = screenSizeProvider()
+        if (scrW <= 0 || scrH <= 0) return
+
+        // Auto-sync capture orientation if Geometry Dash rotated into landscape.
+        val screenIsLandscape = scrW > scrH
+        val imageIsLandscape = imgW > imgH
+        if (screenIsLandscape != imageIsLandscape) {
+            resize(scrW, scrH, screenDensity)
+            return
+        }
+
         val rect = sensorRectProvider()
-        val left = (rect.left / captureScale).coerceIn(2, imgW - 4)
-        val top = (rect.top / captureScale).coerceIn(2, imgH - 4)
-        val right = (rect.right / captureScale).coerceIn(left + 2, imgW - 2)
-        val bottom = (rect.bottom / captureScale).coerceIn(top + 2, imgH - 2)
+        val scaleX = imgW.toFloat() / scrW.toFloat()
+        val scaleY = imgH.toFloat() / scrH.toFloat()
+
+        val left = (rect.left * scaleX).toInt().coerceIn(2, imgW - 4)
+        val top = (rect.top * scaleY).toInt().coerceIn(2, imgH - 4)
+        val right = (rect.right * scaleX).toInt().coerceIn(left + 2, imgW - 2)
+        val bottom = (rect.bottom * scaleY).toInt().coerceIn(top + 2, imgH - 2)
 
         val plane = image.planes[0]
         val buffer = plane.buffer
@@ -181,16 +201,20 @@ class ScreenVisionDetector(
 
         val lumaDelta = abs(avgLuma - baselineLuma)
         val edgeDelta = (avgEdge - baselineEdge).coerceAtLeast(0f)
-        val anomalyScore = lumaDelta * 0.7f + edgeDelta * 1.4f
+        val anomalyScore = lumaDelta * 0.65f + edgeDelta * 1.55f
 
-        // Smoothly track Geometry Dash's changing background colors.
-        baselineLuma = baselineLuma * 0.92f + avgLuma * 0.08f
-        baselineEdge = baselineEdge * 0.90f + avgEdge * 0.10f
+        // Adapt slowly to GD background shifts without absorbing brief spikes.
+        baselineLuma = baselineLuma * 0.94f + avgLuma * 0.06f
+        baselineEdge = baselineEdge * 0.92f + avgEdge * 0.08f
 
-        // Map sensitivity (1..100) to trigger threshold (65 down to 8).
-        val threshold = (68f - sensitivity * 0.6f).coerceIn(8f, 65f)
+        val threshold = currentThreshold()
         val now = SystemClock.elapsedRealtime()
-        if (anomalyScore >= threshold && now - lastTriggerMs > 240L) {
+        if (now - lastUiUpdateMs > 120L) {
+            lastUiUpdateMs = now
+            onSignalSample(anomalyScore.toInt(), threshold.toInt())
+        }
+
+        if (anomalyScore >= threshold && now - lastTriggerMs > 220L) {
             lastTriggerMs = now
             onObstacleDetected()
         }
